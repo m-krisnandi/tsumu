@@ -11,6 +11,7 @@ class TtsService {
   final FlutterTts _tts = FlutterTts();
   bool _initialized = false;
   bool _isSpeaking = false;
+  List<String> _engines = [];
 
   static final _japaneseRegex = RegExp(r'[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]');
   static final _myanmarRegex = RegExp(r'[\u1000-\u109F]');
@@ -21,7 +22,10 @@ class TtsService {
     if (_initialized) return;
 
     if (Platform.isAndroid) {
-      await _tts.setEngine('com.google.android.tts');
+      try {
+        final raw = await _tts.getEngines as List<dynamic>?;
+        _engines = raw?.map((e) => e.toString()).toList() ?? [];
+      } catch (_) {}
     }
 
     await _tts.setVolume(1.0);
@@ -38,10 +42,23 @@ class TtsService {
     _initialized = true;
   }
 
-  String _detectLanguage(String text) {
-    if (_japaneseRegex.hasMatch(text)) return 'ja-JP';
-    if (_myanmarRegex.hasMatch(text)) return 'my-MM';
-    if (_cjkRegex.hasMatch(text)) return 'zh-CN';
+  static const _langNames = {
+    'ja': 'Japanese',
+    'my': 'Myanmar',
+    'zh': 'Chinese',
+    'id': 'Indonesian',
+    'en': 'English',
+  };
+
+  String? _lastDetectedLang;
+
+  String get lastDetectedLanguage =>
+      _langNames[_lastDetectedLang] ?? _lastDetectedLang ?? 'Unknown';
+
+  List<String> _detectLanguageCodes(String text) {
+    if (_japaneseRegex.hasMatch(text)) { _lastDetectedLang = 'ja'; return ['ja-JP', 'ja', 'jpn']; }
+    if (_myanmarRegex.hasMatch(text)) { _lastDetectedLang = 'my'; return ['my-MM', 'my', 'mya']; }
+    if (_cjkRegex.hasMatch(text)) { _lastDetectedLang = 'zh'; return ['zh-CN', 'zh', 'cmn']; }
 
     if (_latinRegex.hasMatch(text)) {
       final lower = text.toLowerCase();
@@ -50,11 +67,27 @@ class TtsService {
           'apa', 'ada', 'saya', 'kamu', 'dia', 'kami', 'mereka', 'ke', 'di'];
       final words = lower.split(RegExp(r'\s+'));
       final idCount = words.where((w) => idWords.contains(w)).length;
-      if (idCount >= 2 || (words.length <= 3 && idCount >= 1)) return 'id-ID';
-      return 'en-US';
+      if (idCount >= 2 || (words.length <= 3 && idCount >= 1)) {
+        _lastDetectedLang = 'id';
+        return ['id-ID', 'id', 'ind'];
+      }
+      _lastDetectedLang = 'en';
+      return ['en-US', 'en', 'eng'];
     }
 
-    return 'en-US';
+    _lastDetectedLang = 'en';
+    return ['en-US', 'en'];
+  }
+
+  Future<bool> _trySpeak(String text, String lang) async {
+    try {
+      final result = await _tts.setLanguage(lang);
+      if (result == 0) return false;
+      await _tts.speak(text);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<bool> speak(String text) async {
@@ -66,13 +99,26 @@ class TtsService {
         await Future.delayed(const Duration(milliseconds: 100));
       }
 
-      final lang = _detectLanguage(text);
-      final isAvailable = await _tts.isLanguageAvailable(lang);
-      if (!isAvailable) return false;
-      await _tts.setLanguage(lang);
+      final langCodes = _detectLanguageCodes(text);
 
-      await _tts.speak(text);
-      return true;
+      // Try all language code variants with current engine
+      for (final lang in langCodes) {
+        if (await _trySpeak(text, lang)) return true;
+      }
+
+      // Try other engines with all language code variants
+      if (Platform.isAndroid) {
+        for (final engine in _engines) {
+          try {
+            await _tts.setEngine(engine);
+            for (final lang in langCodes) {
+              if (await _trySpeak(text, lang)) return true;
+            }
+          } catch (_) {}
+        }
+      }
+
+      return false;
     } catch (e) {
       _isSpeaking = false;
       return false;

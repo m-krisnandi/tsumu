@@ -84,17 +84,20 @@ class CardFaceWidget extends StatelessWidget {
               icon: const Icon(Icons.volume_up_rounded, size: 22),
               color: AppTheme.primary.withValues(alpha: 0.7),
               onPressed: () async {
-                final ok = await TtsService.instance.speak(text);
+                final tts = TtsService.instance;
+                final ok = await tts.speak(text);
                 if (!ok && context.mounted) {
+                  final lang = tts.lastDetectedLanguage;
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content:
-                          const Text('Language not available on this device'),
+                      content: Text(
+                        '$lang TTS not available. Install $lang in your TTS settings.',
+                      ),
                       behavior: SnackBarBehavior.floating,
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10)),
                       backgroundColor: AppTheme.warning,
-                      duration: const Duration(seconds: 2),
+                      duration: const Duration(seconds: 3),
                     ),
                   );
                 }
